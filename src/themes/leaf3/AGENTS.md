@@ -11,4 +11,6 @@ Before performing any task:
 
 3. Inspect the codebase and use `leaf context` when you need a concise map of the application's structure. `context` lives in the global `leaf` CLI (no `php` prefix) — `php leaf context` will fail.
 
-4. When your work is complete, update `.leaf/CONTEXT.md`.
+4. If Composer reports that `composer.lock` needs a newer PHP than the one on your PATH, another PHP on this machine installed `vendor/`. Do not downgrade dependencies or edit the lock to match your PHP; switch to the newer PHP (check `which -a php`, a version manager, or `~/.leaf/runtime/php` if the Leaf desktop app is installed) and record the path in `.leaf/CONTEXT.md` under Coding Conventions.
+
+5. When your work is complete, update `.leaf/CONTEXT.md`.
