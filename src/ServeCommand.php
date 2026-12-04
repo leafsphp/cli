@@ -11,7 +11,9 @@ class ServeCommand extends Command
     protected $signature = 'serve
         {filename? : The PHP script to run}
         {--p|port=5500 : Port to run app on}
-        {--nc|no-concurrent? : Run PHP server without Vite server}';
+        {--nc|no-concurrent? : Run PHP server without Vite server}
+        {--no-eien? : Use the built-in PHP server even when Eien is installed}
+        {--prod? : With Eien installed, serve the way production does}';
 
     protected $description = 'Run a server to serve your Leaf app';
 
@@ -38,7 +40,9 @@ class ServeCommand extends Command
             // `leaf` can resolve to another package's vendor/bin shim
             $appConsole = escapeshellarg(getcwd() . '/leaf');
 
-            return (int) sprout()->run("php $appConsole serve --port={$this->option('port')} --ansi", null);
+            $flags = ($this->option('no-eien') ? ' --no-eien' : '') . ($this->option('prod') ? ' --prod' : '');
+
+            return (int) sprout()->run("php $appConsole serve --port={$this->option('port')}$flags --ansi", null);
         }
 
         $port = $this->option('port');
@@ -48,7 +52,7 @@ class ServeCommand extends Command
         }
 
         $useConcurrent = !$this->option('no-concurrent') && (file_exists(getcwd() . '/vite.config.js') && file_exists(getcwd() . '/package.json'));
-        $server = sprout()->process("php -S localhost:$port")->setTimeout(null);
+        $server = sprout()->process($this->serverCommand($port))->setTimeout(null);
 
         if (!$useConcurrent) {
             return $server->run();
@@ -68,6 +72,21 @@ class ServeCommand extends Command
         $vite->stop();
 
         return $exitCode;
+    }
+
+    /**
+     * Eien takes over as the server once it is installed in the app
+     * (leaf install eien), unless --no-eien asks for PHP's built-in one
+     */
+    protected function serverCommand($port): string
+    {
+        $eien = getcwd() . '/vendor/leafs/eien/bin/eien';
+
+        if ($this->option('no-eien') || DIRECTORY_SEPARATOR === '\\' || !file_exists($eien)) {
+            return "php -S localhost:$port";
+        }
+
+        return 'exec php ' . escapeshellarg($eien) . " serve --port=$port" . ($this->option('prod') ? ' --prod' : '');
     }
 
     protected function isMVCApp()
