@@ -129,8 +129,9 @@ class ServeCommand extends Command
     }
 
     /**
-     * PHP's built-in server prints three lines for every request. Keep one,
-     * shortened to the time, status and path, and let everything else through.
+     * Both servers end up printing one line per request: the time, status,
+     * method and path. PHP's built-in server prints three lines of its own
+     * for each, and Eien sends a JSON line. Everything else is let through.
      */
     protected function serverOutput(): callable
     {
@@ -142,6 +143,16 @@ class ServeCommand extends Command
 
             foreach ($lines as $line) {
                 $line = rtrim($line, "\r");
+
+                // Eien reports each request as one JSON line
+                if (($line[0] ?? '') === '{' && ($entry = json_decode($line, true)) && isset($entry['request'], $entry['status'])) {
+                    $color = $entry['status'] >= 500 ? 31 : ($entry['status'] >= 400 ? 33 : 32);
+                    $took = isset($entry['duration']) ? "  \033[90m" . number_format($entry['duration'] * 1000, 1) . "ms\033[0m" : '';
+
+                    echo "  \033[90m" . date('H:i:s', (int) ($entry['ts'] ?? time())) . "\033[0m  \033[{$color}m{$entry['status']}\033[0m  " . str_pad($entry['request']['method'] ?? '', 6) . " {$entry['request']['uri']}$took\n";
+
+                    continue;
+                }
 
                 if (preg_match('/^\[\w+ \w+ +\d+ (\d\d:\d\d:\d\d) \d+\] (.*)$/', $line, $stamped)) {
                     [, $time, $rest] = $stamped;
@@ -193,6 +204,7 @@ class ServeCommand extends Command
                 'root' => getcwd(),
                 'port' => $port,
                 'prod' => (bool) $this->option('prod'),
+                'requests' => true,
             ], function (string $line) {
                 $this->writeln("  \033[90m$line\033[0m");
             });
