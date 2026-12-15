@@ -135,13 +135,31 @@ class ServeCommand extends Command
     protected function serverOutput(): callable
     {
         $carry = '';
+        $held = null;
 
-        return function ($type, $buffer) use (&$carry) {
+        // a request line from the built-in server waits here for its time,
+        // which arrives on the next line, and is printed without one if none comes
+        $flush = function (?float $took = null) use (&$held) {
+            if ($held !== null) {
+                echo $held . ($took === null ? '' : "  \033[90m" . number_format($took * 1000, 1) . "ms\033[0m") . "\n";
+                $held = null;
+            }
+        };
+
+        return function ($type, $buffer) use (&$carry, &$held, $flush) {
             $lines = explode("\n", $carry . $buffer);
             $carry = array_pop($lines);
 
             foreach ($lines as $line) {
                 $line = rtrim($line, "\r");
+
+                if (strpos($line, 'leaf-serve-took ') === 0) {
+                    $flush((float) substr($line, 16));
+
+                    continue;
+                }
+
+                $flush();
 
                 // Eien reports each request as one JSON line
                 if (($line[0] ?? '') === '{' && ($entry = json_decode($line, true)) && isset($entry['request'], $entry['status'])) {
@@ -163,7 +181,7 @@ class ServeCommand extends Command
                     if (preg_match('/\[(\d{3})\]: (\w+) (.*)$/', $rest, $request)) {
                         $color = $request[1] >= 500 ? 31 : ($request[1] >= 400 ? 33 : 32);
 
-                        echo "  \033[90m$time\033[0m  \033[{$color}m{$request[1]}\033[0m  " . str_pad($request[2], 6) . " {$request[3]}\n";
+                        $held = "  \033[90m$time\033[0m  \033[{$color}m{$request[1]}\033[0m  " . str_pad($request[2], 6) . " {$request[3]}";
 
                         continue;
                     }
@@ -183,7 +201,9 @@ class ServeCommand extends Command
     protected function serverCommand($port): string
     {
         // exec, so stopping the CLI stops the server and leaves nothing on the port
-        $classic = (DIRECTORY_SEPARATOR === '\\' ? '' : 'exec ') . "php -S localhost:$port";
+        // the timer is skipped when the machine already prepends a file of its own
+        $timer = ini_get('auto_prepend_file') ? '' : ' -d auto_prepend_file=' . escapeshellarg(__DIR__ . '/Utils/serve-timer.php');
+        $classic = (DIRECTORY_SEPARATOR === '\\' ? '' : 'exec ') . "php$timer -S localhost:$port";
         $eien = getcwd() . '/vendor/leafs/eien/src';
 
         if ($this->classic() || DIRECTORY_SEPARATOR === '\\' || !file_exists("$eien/Runner.php")) {
