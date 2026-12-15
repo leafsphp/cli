@@ -18,6 +18,12 @@ class ServeCommand extends Command
 
     protected $description = 'Run a server to serve your Leaf app';
 
+    /**
+     * Is Eien the one serving the app?
+     * @var bool
+     */
+    protected $eien = false;
+
     protected function handle(): int
     {
         if (!sprout()->composer()->json()) {
@@ -53,11 +59,20 @@ class ServeCommand extends Command
             return sprout()->process('docker compose up')->setTimeout(null)->run();
         }
 
+        while ($this->portTaken((int) $port)) {
+            $this->writeln("  \033[90mPort $port is in use, trying " . ($port + 1) . "\033[0m");
+            $port++;
+        }
+
         $useConcurrent = !$this->option('no-concurrent') && (file_exists(getcwd() . '/vite.config.js') && file_exists(getcwd() . '/package.json'));
-        $server = sprout()->process($this->serverCommand($port))->setTimeout(null);
+        $command = $this->serverCommand($port);
+
+        $this->banner($port);
+
+        $server = sprout()->process($command)->setTimeout(null);
 
         if (!$useConcurrent) {
-            return $server->run();
+            return $server->run($this->serverOutput());
         }
 
         // run vite alongside the PHP server ourselves — no npx/concurrently,
@@ -67,13 +82,88 @@ class ServeCommand extends Command
             echo "\033[0;35m[vite]\033[0m $buffer";
         });
 
-        $exitCode = $server->run(function ($type, $buffer) {
-            echo "\033[0;32m[server]\033[0m $buffer";
-        });
+        $exitCode = $server->run($this->serverOutput());
 
         $vite->stop();
 
         return $exitCode;
+    }
+
+    /**
+     * The lines printed above the server's own output
+     */
+    protected function banner($port): void
+    {
+        $version = $this->leafVersion();
+        $arrow = "  \033[32m➜\033[0m  ";
+
+        if ($this->eien) {
+            $engine = "Eien \033[90m(" . ($this->option('prod') ? 'production mode' : 'worker mode, restarts when files change') . ")\033[0m";
+        } else {
+            $engine = "PHP's built-in server";
+        }
+
+        $this->writeln("\n  \033[1;32mLeaf\033[0m" . ($version ? " \033[90m$version\033[0m" : '') . "\n");
+        $this->writeln("$arrow\033[1mLocal:\033[0m   \033[36mhttp://localhost:$port\033[0m");
+        $this->writeln("$arrow\033[1mEngine:\033[0m  $engine");
+
+        if ($this->eien) {
+            $this->writeln("  \033[90m➜  Logs:    .eien/server.log\033[0m");
+            $this->writeln("  \033[90m➜  Classic: leaf serve --classic\033[0m");
+        }
+
+        $this->writeln("\n  \033[90mPress Ctrl+C to stop\033[0m\n");
+    }
+
+    protected function leafVersion(): ?string
+    {
+        $installed = @json_decode((string) @file_get_contents(getcwd() . '/vendor/composer/installed.json'), true);
+
+        foreach ($installed['packages'] ?? [] as $package) {
+            if (($package['name'] ?? '') === 'leafs/leaf') {
+                return $package['version'] ?? null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * PHP's built-in server prints three lines for every request. Keep one,
+     * shortened to the time, status and path, and let everything else through.
+     */
+    protected function serverOutput(): callable
+    {
+        $carry = '';
+
+        return function ($type, $buffer) use (&$carry) {
+            $lines = explode("\n", $carry . $buffer);
+            $carry = array_pop($lines);
+
+            foreach ($lines as $line) {
+                $line = rtrim($line, "\r");
+
+                if (preg_match('/^\[\w+ \w+ +\d+ (\d\d:\d\d:\d\d) \d+\] (.*)$/', $line, $stamped)) {
+                    [, $time, $rest] = $stamped;
+
+                    if (preg_match('/ (Accepted|Closing)$/', $rest) || strpos($rest, 'Closed without sending a request') !== false || strpos($rest, 'Development Server') !== false) {
+                        continue;
+                    }
+
+                    if (preg_match('/\[(\d{3})\]: (\w+) (.*)$/', $rest, $request)) {
+                        $color = $request[1] >= 500 ? 31 : ($request[1] >= 400 ? 33 : 32);
+
+                        echo "  \033[90m$time\033[0m  \033[{$color}m{$request[1]}\033[0m  " . str_pad($request[2], 6) . " {$request[3]}\n";
+
+                        continue;
+                    }
+
+                    $line = "  \033[90m$time\033[0m  $rest";
+                }
+
+                echo "$line\n";
+            }
+        };
     }
 
     /**
@@ -82,13 +172,56 @@ class ServeCommand extends Command
      */
     protected function serverCommand($port): string
     {
-        $eien = getcwd() . '/vendor/leafs/eien/bin/eien';
+        // exec, so stopping the CLI stops the server and leaves nothing on the port
+        $classic = (DIRECTORY_SEPARATOR === '\\' ? '' : 'exec ') . "php -S localhost:$port";
+        $eien = getcwd() . '/vendor/leafs/eien/src';
 
-        if ($this->classic() || DIRECTORY_SEPARATOR === '\\' || !file_exists($eien)) {
-            return "php -S localhost:$port";
+        if ($this->classic() || DIRECTORY_SEPARATOR === '\\' || !file_exists("$eien/Runner.php")) {
+            return $classic;
         }
 
-        return 'exec php ' . escapeshellarg($eien) . " serve --port=$port" . ($this->option('prod') ? ' --prod' : '');
+        // Eien's two classes stand alone, so the app's autoloader is not needed
+        require_once "$eien/Runtime.php";
+        require_once "$eien/Runner.php";
+
+        if (!\Leaf\Eien\Runtime::supported()) {
+            return $classic;
+        }
+
+        try {
+            $command = \Leaf\Eien\Runner::command([
+                'root' => getcwd(),
+                'port' => $port,
+                'prod' => (bool) $this->option('prod'),
+            ], function (string $line) {
+                $this->writeln("  \033[90m$line\033[0m");
+            });
+        } catch (\Throwable $e) {
+            if ($this->option('prod')) {
+                throw $e;
+            }
+
+            $this->writeln("  \033[90mEien could not start ({$e->getMessage()}), using PHP's built-in server\033[0m");
+
+            return $classic;
+        }
+
+        $this->eien = true;
+
+        return "exec $command";
+    }
+
+    protected function portTaken(int $port): bool
+    {
+        $connection = @fsockopen('localhost', $port, $errno, $error, 0.2);
+
+        if (!$connection) {
+            return false;
+        }
+
+        fclose($connection);
+
+        return true;
     }
 
     protected function classic(): bool
