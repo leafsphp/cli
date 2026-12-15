@@ -108,7 +108,6 @@ class ServeCommand extends Command
         $this->writeln("$arrow\033[1mEngine:\033[0m  $engine");
 
         if ($this->eien) {
-            $this->writeln("  \033[90m➜  Logs:    .eien/server.log\033[0m");
             $this->writeln("  \033[90m➜  Classic: leaf serve --classic\033[0m");
         }
 
