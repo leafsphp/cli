@@ -12,8 +12,9 @@ class ServeCommand extends Command
         {filename? : The PHP script to run}
         {--p|port=5500 : Port to run app on}
         {--nc|no-concurrent? : Run PHP server without Vite server}
-        {--no-eien? : Use the built-in PHP server even when Eien is installed}
-        {--prod? : With Eien installed, serve the way production does}';
+        {--classic? : Use the built-in PHP server instead of Eien}
+        {--no-eien? : Same as --classic}
+        {--prod? : Serve with Eien the way production does}';
 
     protected $description = 'Run a server to serve your Leaf app';
 
@@ -40,7 +41,8 @@ class ServeCommand extends Command
             // `leaf` can resolve to another package's vendor/bin shim
             $appConsole = escapeshellarg(getcwd() . '/leaf');
 
-            $flags = ($this->option('no-eien') ? ' --no-eien' : '') . ($this->option('prod') ? ' --prod' : '');
+            // --no-eien is the spelling every mvc-core that knows Eien understands
+            $flags = ($this->classic() ? ' --no-eien' : '') . ($this->option('prod') ? ' --prod' : '');
 
             return (int) sprout()->run("php $appConsole serve --port={$this->option('port')}$flags --ansi", null);
         }
@@ -75,18 +77,23 @@ class ServeCommand extends Command
     }
 
     /**
-     * Eien takes over as the server once it is installed in the app
-     * (leaf install eien), unless --no-eien asks for PHP's built-in one
+     * Eien serves the app once it is installed (leaf create --eien or
+     * leaf install eien), unless --classic asks for PHP's built-in server
      */
     protected function serverCommand($port): string
     {
         $eien = getcwd() . '/vendor/leafs/eien/bin/eien';
 
-        if ($this->option('no-eien') || DIRECTORY_SEPARATOR === '\\' || !file_exists($eien)) {
+        if ($this->classic() || DIRECTORY_SEPARATOR === '\\' || !file_exists($eien)) {
             return "php -S localhost:$port";
         }
 
         return 'exec php ' . escapeshellarg($eien) . " serve --port=$port" . ($this->option('prod') ? ' --prod' : '');
+    }
+
+    protected function classic(): bool
+    {
+        return (bool) ($this->option('classic') || $this->option('no-eien'));
     }
 
     protected function isMVCApp()

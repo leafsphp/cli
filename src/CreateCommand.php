@@ -35,6 +35,7 @@ class CreateCommand extends Command
         {--mvc? : Create a new Leaf MVC project}
         {--console? : Create a new Leaf console project}
         {--docker? : Scaffold a docker environment}
+        {--eien? : Install Eien, the worker runtime (downloads about 206 MB on first serve)}
         {--force? : Forces install even if the directory already exists}';
 
     // {--custom? : Scaffold a personalized Leaf app}
@@ -230,6 +231,12 @@ class CreateCommand extends Command
                     'default' => true,
                 ],
                 [
+                    'type' => $this->option('eien') ? null : 'confirm',
+                    'name' => 'eien',
+                    'message' => 'Try Eien, our new spaceship engine? Up to 5x faster (one-time 206 MB download)',
+                    'default' => true,
+                ],
+                [
                     'type' => $this->option('docker') ? null : 'confirm',
                     'name' => 'docker',
                     'message' => 'Set up docker?',
@@ -253,6 +260,10 @@ class CreateCommand extends Command
 
             if ($this->projectType === 'api') {
                 $extraCommands[] = 'composer require leafs/cors --ansi';
+            }
+
+            if (($extraOptions['eien'] ?? false) || $this->option('eien')) {
+                $extraCommands[] = 'composer require leafs/eien --ansi';
             }
 
             $this->write("\n");
