@@ -23,7 +23,7 @@
         "php": "^8.2",
         "ext-json": "*",
         "leafs/fs": "^5.0",
-        "leafs/sprout": "^5.0",
+        "leafs/sprout": "^5.1.1",
         "psy/psysh": "*"
     },
     "bin": [
